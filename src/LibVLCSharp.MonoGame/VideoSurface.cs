@@ -1,4 +1,5 @@
 using System;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using Microsoft.Xna.Framework;
 using Microsoft.Xna.Framework.Graphics;
@@ -8,7 +9,6 @@ using SharpDX.Direct3D11;
 using SharpDX.DXGI;
 using static LibVLCSharp.MediaPlayer;
 using Device = SharpDX.Direct3D11.Device;
-using MapFlags = SharpDX.Direct3D11.MapFlags;
 using Texture2D = Microsoft.Xna.Framework.Graphics.Texture2D;
 using DxTexture2D = SharpDX.Direct3D11.Texture2D;
 
@@ -25,11 +25,12 @@ namespace LibVLCSharp.MonoGame
         private DxTexture2D _sharedTexture;
         private DxTexture2D _vlcTexture;
         private RenderTargetView _vlcRTV;
-        private DxTexture2D _stagingTexture;
 
-        private byte[] _frameBuffer;
-        private readonly object _frameLock = new object();
         private volatile bool _newFrameAvailable;
+
+        // Cached reflection accessor for MonoGame Texture's internal GetTexture() method
+        private static readonly MethodInfo GetTextureMethod =
+            typeof(Texture).GetMethod("GetTexture", BindingFlags.Instance | BindingFlags.NonPublic);
 
         private uint _videoWidth;
         private uint _videoHeight;
@@ -107,40 +108,19 @@ namespace LibVLCSharp.MonoGame
 
         public bool UpdateTexture(Texture2D texture)
         {
-            lock (_frameLock)
-            {
-                if (!_newFrameAvailable)
-                    return false;
-                _newFrameAvailable = false;
-            }
+            if (!_newFrameAvailable)
+                return false;
+            _newFrameAvailable = false;
 
-            if (_vlcTexture == null || _stagingTexture == null || _frameBuffer == null)
+            if (_vlcTexture == null)
                 return false;
 
-            // Copy MG-side shared texture view -> staging texture on MG device context
-            _mgContext.CopyResource(_vlcTexture, _stagingTexture);
+            // Get the MonoGame Texture2D's underlying D3D11 texture via reflection
+            // GetTexture() lazily creates the D3D11 resource if needed
+            var mgNative = (SharpDX.Direct3D11.Resource)GetTextureMethod.Invoke(texture, null);
 
-            // Map staging texture for CPU read
-            var dataBox = _mgContext.MapSubresource(_stagingTexture, 0, SharpDX.Direct3D11.MapMode.Read, MapFlags.None);
-            try
-            {
-                int rowPitch = dataBox.RowPitch;
-                int width = (int)_videoWidth;
-                int height = (int)_videoHeight;
-                int bytesPerRow = width * 4;
-
-                // Copy row by row to handle pitch != width*4
-                for (int y = 0; y < height; y++)
-                {
-                    Marshal.Copy(dataBox.DataPointer + y * rowPitch, _frameBuffer, y * bytesPerRow, bytesPerRow);
-                }
-            }
-            finally
-            {
-                _mgContext.UnmapSubresource(_stagingTexture, 0);
-            }
-
-            texture.SetData(_frameBuffer);
+            // GPU-only copy: shared texture -> MonoGame texture (no CPU roundtrip)
+            _mgContext.CopyResource(_vlcTexture, mgNative);
             return true;
         }
 
@@ -197,21 +177,6 @@ namespace LibVLCSharp.MonoGame
             // Set render target
             _vlcContext.OutputMerger.SetRenderTargets(_vlcRTV);
 
-            // Create staging texture on MonoGame's device for CPU readback
-            _stagingTexture = new DxTexture2D(_mgDevice, new Texture2DDescription
-            {
-                Width = (int)config->Width,
-                Height = (int)config->Height,
-                MipLevels = 1,
-                ArraySize = 1,
-                Format = Format.R8G8B8A8_UNorm,
-                SampleDescription = new SampleDescription(1, 0),
-                Usage = SharpDX.Direct3D11.ResourceUsage.Staging,
-                CpuAccessFlags = CpuAccessFlags.Read
-            });
-
-            _frameBuffer = new byte[config->Width * config->Height * 4];
-
             // Set output config
             output.Union.DxgiFormat = (int)Format.R8G8B8A8_UNorm;
             output.FullRange = true;
@@ -225,18 +190,21 @@ namespace LibVLCSharp.MonoGame
 
         private bool MakeCurrentCallback(IntPtr opaque, bool enter)
         {
+            if (_disposed)
+                return false;
+
             if (enter)
             {
+                var rtv = _vlcRTV;
+                if (rtv == null)
+                    return false;
                 // Clear the VLC render target view (VLC is about to draw)
-                _vlcContext.ClearRenderTargetView(_vlcRTV, new SharpDX.Mathematics.Interop.RawColor4(0f, 0f, 0f, 1f));
+                _vlcContext.ClearRenderTargetView(rtv, new SharpDX.Mathematics.Interop.RawColor4(0f, 0f, 0f, 1f));
             }
             else
             {
                 // VLC finished rendering, signal new frame
-                lock (_frameLock)
-                {
-                    _newFrameAvailable = true;
-                }
+                _newFrameAvailable = true;
             }
             return true;
         }
@@ -263,11 +231,6 @@ namespace LibVLCSharp.MonoGame
 
             _sharedTexture?.Dispose();
             _sharedTexture = null;
-
-            _stagingTexture?.Dispose();
-            _stagingTexture = null;
-
-            _frameBuffer = null;
         }
 
         public void Dispose()
