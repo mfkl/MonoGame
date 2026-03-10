@@ -13,6 +13,7 @@ namespace LibVLCSharp.MonoGame.Sample
         private VideoSurface _videoSurface;
         private Texture2D _videoTexture;
         private LibVLC _libVLC;
+        private MediaPlayer _mediaPlayer;
         private int _frameCount;
 
         public VideoGame()
@@ -26,11 +27,12 @@ namespace LibVLCSharp.MonoGame.Sample
         {
             _spriteBatch = new SpriteBatch(GraphicsDevice);
             _libVLC = new LibVLC(enableDebugLogs: true);
-            _videoSurface = new VideoSurface(GraphicsDevice);
+            _mediaPlayer = new MediaPlayer(_libVLC);
+            _videoSurface = new VideoSurface(GraphicsDevice, _mediaPlayer);
 
-            var media = new Media(new Uri(
+            _mediaPlayer.Media = new Media(new Uri(
                 "http://commondatastorage.googleapis.com/gtv-videos-bucket/sample/BigBuckBunny.mp4"));
-            _videoSurface.Play(_libVLC, media);
+            _mediaPlayer.Play();
         }
 
         protected override void Draw(GameTime gameTime)
@@ -56,7 +58,9 @@ namespace LibVLCSharp.MonoGame.Sample
 
         protected override void UnloadContent()
         {
+            _mediaPlayer?.Stop();
             _videoSurface?.Dispose();
+            _mediaPlayer?.Dispose();
             _libVLC?.Dispose();
         }
     }

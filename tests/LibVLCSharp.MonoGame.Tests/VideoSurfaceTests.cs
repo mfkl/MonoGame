@@ -23,11 +23,12 @@ namespace LibVLCSharp.MonoGame.Tests
             using var game = new TestGame((graphicsDevice) =>
             {
                 var libVLC = new LibVLC();
-                var videoSurface = new VideoSurface(graphicsDevice);
-                var media = new Media(new Uri(TestVideoUrl));
-                videoSurface.Play(libVLC, media);
+                var mediaPlayer = new MediaPlayer(libVLC);
+                var videoSurface = new VideoSurface(graphicsDevice, mediaPlayer);
+                mediaPlayer.Media = new Media(new Uri(TestVideoUrl));
+                mediaPlayer.Play();
 
-                return (libVLC, videoSurface);
+                return (libVLC, mediaPlayer, videoSurface);
             },
             (graphicsDevice, videoSurface, gameTime) =>
             {
@@ -69,8 +70,9 @@ namespace LibVLCSharp.MonoGame.Tests
             using var game = new TestGame((graphicsDevice) =>
             {
                 var libVLC = new LibVLC();
-                var videoSurface = new VideoSurface(graphicsDevice);
-                return (libVLC, videoSurface);
+                var mediaPlayer = new MediaPlayer(libVLC);
+                var videoSurface = new VideoSurface(graphicsDevice, mediaPlayer);
+                return (libVLC, mediaPlayer, videoSurface);
             },
             (graphicsDevice, videoSurface, gameTime) =>
             {
@@ -85,17 +87,18 @@ namespace LibVLCSharp.MonoGame.Tests
 
         private class TestGame : Game
         {
-            private readonly Func<GraphicsDevice, (LibVLC, VideoSurface)> _setup;
+            private readonly Func<GraphicsDevice, (LibVLC, MediaPlayer, VideoSurface)> _setup;
             private readonly Func<GraphicsDevice, VideoSurface, GameTime, bool> _onDraw;
             private GraphicsDeviceManager _graphics;
             private LibVLC _libVLC;
+            private MediaPlayer _mediaPlayer;
             private VideoSurface _videoSurface;
             private DateTime _startTime;
 
             public int MaxWaitSeconds { get; set; } = 5;
 
             public TestGame(
-                Func<GraphicsDevice, (LibVLC, VideoSurface)> setup,
+                Func<GraphicsDevice, (LibVLC, MediaPlayer, VideoSurface)> setup,
                 Func<GraphicsDevice, VideoSurface, GameTime, bool> onDraw)
             {
                 _setup = setup;
@@ -105,7 +108,7 @@ namespace LibVLCSharp.MonoGame.Tests
 
             protected override void LoadContent()
             {
-                (_libVLC, _videoSurface) = _setup(GraphicsDevice);
+                (_libVLC, _mediaPlayer, _videoSurface) = _setup(GraphicsDevice);
                 _startTime = DateTime.UtcNow;
             }
 
@@ -124,7 +127,9 @@ namespace LibVLCSharp.MonoGame.Tests
 
             protected override void UnloadContent()
             {
+                _mediaPlayer?.Stop();
                 _videoSurface?.Dispose();
+                _mediaPlayer?.Dispose();
                 _libVLC?.Dispose();
             }
         }

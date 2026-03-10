@@ -35,22 +35,21 @@ namespace LibVLCSharp.MonoGame
         private uint _videoHeight;
         private Texture2D _cachedTexture;
 
-        private MediaPlayer _mediaPlayer;
         private bool _disposed;
 
         // Store delegates to prevent GC collection
-        private OutputSetup _outputSetup;
-        private OutputCleanup _outputCleanup;
-        private SetWindow _setWindow;
-        private UpdateOutput _updateOutput;
-        private Swap _swap;
-        private MakeCurrent _makeCurrent;
-        private OutputSelectPlane _selectPlane;
+        private readonly OutputSetup _outputSetup;
+        private readonly OutputCleanup _outputCleanup;
+        private readonly SetWindow _setWindow;
+        private readonly UpdateOutput _updateOutput;
+        private readonly Swap _swap;
+        private readonly MakeCurrent _makeCurrent;
+        private readonly OutputSelectPlane _selectPlane;
 
         private OutputResize _reportSize;
         private IntPtr _reportOpaque;
 
-        public VideoSurface(GraphicsDevice graphicsDevice)
+        public VideoSurface(GraphicsDevice graphicsDevice, MediaPlayer mediaPlayer)
         {
             var handle = graphicsDevice.Handle;
             if (handle is not Device sharpDxDevice)
@@ -68,16 +67,8 @@ namespace LibVLCSharp.MonoGame
             // Create a separate D3D11 device for VLC with video support
             _vlcDevice = new Device(DriverType.Hardware, DeviceCreationFlags.VideoSupport);
             _vlcContext = _vlcDevice.ImmediateContext;
-        }
 
-        public void Play(LibVLC libVLC, Media media)
-        {
-            Stop();
-
-            _mediaPlayer = new MediaPlayer(libVLC);
-            _mediaPlayer.Media = media;
-
-            // Pin delegates to prevent GC
+            // Pin delegates to prevent GC and set up output callbacks
             _outputSetup = OutputSetupCallback;
             _outputCleanup = OutputCleanupCallback;
             _setWindow = SetWindowCallback;
@@ -86,7 +77,7 @@ namespace LibVLCSharp.MonoGame
             _makeCurrent = MakeCurrentCallback;
             _selectPlane = SelectPlaneCallback;
 
-            _mediaPlayer.SetOutputCallbacks(
+            mediaPlayer.SetOutputCallbacks(
                 VideoEngine.D3D11,
                 _outputSetup,
                 _outputCleanup,
@@ -97,18 +88,6 @@ namespace LibVLCSharp.MonoGame
                 null,
                 null,
                 _selectPlane);
-
-            _mediaPlayer.Play();
-        }
-
-        public void Stop()
-        {
-            if (_mediaPlayer != null)
-            {
-                _mediaPlayer.Stop();
-                _mediaPlayer.Dispose();
-                _mediaPlayer = null;
-            }
         }
 
         public Texture2D GetTexture(GraphicsDevice device)
@@ -297,7 +276,6 @@ namespace LibVLCSharp.MonoGame
                 return;
             _disposed = true;
 
-            Stop();
             ReleaseTextures();
 
             _cachedTexture?.Dispose();
