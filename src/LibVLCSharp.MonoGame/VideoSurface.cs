@@ -35,6 +35,8 @@ namespace LibVLCSharp.MonoGame
         private uint _videoWidth;
         private uint _videoHeight;
         private Texture2D _cachedTexture;
+        private Texture2D _lastUpdateTexture;
+        private SharpDX.Direct3D11.Resource _cachedNativeTexture;
 
         private bool _disposed;
 
@@ -115,12 +117,15 @@ namespace LibVLCSharp.MonoGame
             if (_vlcTexture == null)
                 return false;
 
-            // Get the MonoGame Texture2D's underlying D3D11 texture via reflection
-            // GetTexture() lazily creates the D3D11 resource if needed
-            var mgNative = (SharpDX.Direct3D11.Resource)GetTextureMethod.Invoke(texture, null);
+            // Cache the native D3D11 texture to avoid per-frame reflection
+            if (texture != _lastUpdateTexture)
+            {
+                _lastUpdateTexture = texture;
+                _cachedNativeTexture = (SharpDX.Direct3D11.Resource)GetTextureMethod.Invoke(texture, null);
+            }
 
             // GPU-only copy: shared texture -> MonoGame texture (no CPU roundtrip)
-            _mgContext.CopyResource(_vlcTexture, mgNative);
+            _mgContext.CopyResource(_vlcTexture, _cachedNativeTexture);
             return true;
         }
 
